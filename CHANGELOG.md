@@ -4,6 +4,18 @@ This is a hardened fork of [cyaneous/hass-mitsubishi_matouch](https://github.com
 focused on running several MA Touch (PAR-CT01MAU) thermostats reliably over ESP32
 Bluetooth proxies, 24/7.
 
+## 0.14.44
+
+- **Stop leaking D-Bus connections on the host's Bluetooth adapter.** With BlueZ,
+  each connection attempt opens its own D-Bus connection, and only a disconnect
+  closes it, even after the controller has dropped the link. A link that came up and
+  then dropped (or failed while enabling notifications) was never disconnected, so
+  each one leaked a D-Bus connection. With a weak link to the controller, the Home
+  Assistant process could reach dbus-daemon's limit of 256 connections per user
+  within a day: it could no longer use the adapter, and other services on the host
+  failed with `LimitsExceeded`. Every connection is now disconnected before it is
+  dropped or replaced. Connections through ESPHome proxies were not affected.
+
 ## 0.14.43
 
 - **Fix the empty "Created configuration for ." dialog.** When a controller was

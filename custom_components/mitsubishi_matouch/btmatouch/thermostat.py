@@ -265,6 +265,10 @@ class Thermostat:
         self._receive_buffer = bytes(0)
         self._response_future = None
 
+        # Never overwrite a previous client without closing it: after a link drop it
+        # is no longer connected, but it still holds its D-Bus connection (BlueZ).
+        await self._async_release_client()
+
         try:
             self._conn = await establish_connection(
                 BleakClient,
@@ -295,11 +299,14 @@ class Thermostat:
             if self._keepalive_interval > 0:
                 self._keepalive_task = asyncio.create_task(self._keepalive_loop())
         except BleakError as ex:
-            self._cancel_keepalive()
+            await self._async_abort_connect()
             raise MAConnectionException(f"Could not connect to the device: {ex}") from ex
         except TimeoutError as ex:
-            self._cancel_keepalive()
+            await self._async_abort_connect()
             raise MATimeoutException("Timeout during connection attempt") from ex
+        except BaseException:
+            await self._async_abort_connect()
+            raise
 
     async def async_disconnect(self) -> None:
         """Disconnect from the thermostat.
@@ -316,6 +323,8 @@ class Thermostat:
 
         if not self.is_connected:
             _LOGGER.warning("[%s] No need to disconnect - not connected", self._mac_address)
+            # The link is down, but the client may still hold its D-Bus connection.
+            await self._async_release_client()
             return
 
         try:
@@ -366,17 +375,41 @@ class Thermostat:
             conn = self._conn
             if conn is None:
                 return
-            try:
-                if conn.is_connected:
-                    try:
-                        await self.async_logout(pin=self._pin)
-                    except Exception:
-                        pass
-                    await conn.disconnect()
-            except Exception as ex:
-                _LOGGER.debug("[%s] Error during close: %s", self._mac_address, ex)
-            finally:
-                self._conn = None
+            if conn.is_connected:
+                try:
+                    await self.async_logout(pin=self._pin)
+                except Exception:
+                    pass
+            # Disconnect even when the link is already down, to release the client.
+            await self._async_release_client()
+
+    async def _async_abort_connect(self) -> None:
+        """Undo a connect that failed after the client was created (e.g. in
+        start_notify or the version reads): the client is closed here, because the
+        caller only gets the exception."""
+
+        self._cancel_keepalive()
+        await self._async_release_client()
+
+    async def _async_release_client(self) -> None:
+        """Best-effort disconnect of the current BleakClient, then forget it.
+
+        With the BlueZ backend each BleakClient opens its own D-Bus connection, and
+        only disconnect() closes it, also after the device has dropped the link. A
+        client dropped without disconnect() leaks that connection, until dbus-daemon's
+        per-user limit (256 by default) is reached and every new D-Bus connection of
+        that user fails, Home Assistant's included.
+        """
+
+        conn = self._conn
+        if conn is None:
+            return
+        try:
+            await conn.disconnect()
+        except Exception as ex:  # noqa: BLE001
+            _LOGGER.debug("[%s] Error releasing client: %s", self._mac_address, ex)
+        finally:
+            self._conn = None
 
     async def async_login(self, pin: int) -> None:
         """Authentication, etc via unknown messages.
