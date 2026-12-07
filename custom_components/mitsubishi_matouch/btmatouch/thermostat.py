@@ -68,6 +68,15 @@ _LOGGER = logging.getLogger(__name__)
 # still rejecting a wildly corrupt length.
 _MAX_FRAME_LENGTH = 512
 
+# The no-CCCD fallback depends on bleak-esphome internals, checked against
+# bleak-esphome 4.1.0 (backend/client.py): the error text start_notify raises when a
+# characteristic has no CCCD, the ESPHomeClient attributes _client, _address_as_int
+# and _notify_cancels, and GATT_NOTIFY_TIMEOUT. Re-check them when bleak-esphome
+# changes; if an attribute is gone the fallback is skipped and the error re-raised.
+_NO_CCCD_ERROR = "does not have a characteristic client config descriptor"
+# Same timeout bleak-esphome uses for this request (GATT_NOTIFY_TIMEOUT).
+_NOTIFY_TIMEOUT = 30.0
+
 
 class _RawRequest:
     """Minimal request wrapper for the debug/RE raw-send path: an explicit message_type
@@ -132,6 +141,8 @@ class Thermostat:
         self._last_disconnect_uptime: float | None = None
         self._last_activity = 0.0
         self._keepalive_task: asyncio.Task | None = None
+        # Strong refs for notification handlers scheduled outside bleak (no-CCCD path).
+        self._notify_tasks: set[asyncio.Task] = set()
         self._last_status_hex: str | None = None
         self._expected_response_id: int | None = None
         # Raw hex of the login / begin-session responses (LOGIN, 0x0003 device-info,
@@ -284,9 +295,7 @@ class Thermostat:
             self._connected_at = time.monotonic()
             self._last_activity = time.monotonic()
 
-            await self._conn.start_notify(
-                _MACharacteristic.NOTIFY, self._on_message_received
-            )
+            await self._async_start_notify()
 
             if self._firmware_version is None or self._software_version is None:
                 self._firmware_version = await self._async_read_char_str(_MACharacteristic.FIRMWARE_VERSION)
@@ -382,6 +391,68 @@ class Thermostat:
                     pass
             # Disconnect even when the link is already down, to release the client.
             await self._async_release_client()
+
+    async def _async_start_notify(self) -> None:
+        """Subscribe to the NOTIFY characteristic.
+
+        Older controller firmware (e.g. software CT01MA_01.00) exposes NOTIFY with
+        no descriptors at all: there is no CCCD (0x2902), yet the controller sends
+        notifications anyway. BlueZ and phones accept that, but bleak-esphome
+        (ESPHome proxies, connection v3) must write the CCCD itself and raises when
+        it is missing. In that case register the notify on the proxy directly and
+        skip the CCCD write.
+        """
+
+        try:
+            await self._conn.start_notify(
+                _MACharacteristic.NOTIFY, self._on_message_received
+            )
+        except BleakError as ex:
+            if _NO_CCCD_ERROR not in str(ex):
+                raise
+            if not await self._async_start_notify_esphome_without_cccd():
+                raise
+            _LOGGER.debug(
+                "[%s] NOTIFY has no CCCD; subscribed on the ESPHome proxy without it",
+                self._mac_address,
+            )
+
+    async def _async_start_notify_esphome_without_cccd(self) -> bool:
+        """Register NOTIFY on an ESPHome proxy without writing a CCCD.
+
+        Returns False when the connection does not go through bleak-esphome.
+        """
+
+        backend = getattr(self._conn, "_backend", None)
+        api = getattr(backend, "_client", None)
+        address = getattr(backend, "_address_as_int", None)
+        notify_cancels = getattr(backend, "_notify_cancels", None)
+        if api is None or address is None or not isinstance(notify_cancels, dict):
+            return False
+
+        characteristic = self._conn.services.get_characteristic(_MACharacteristic.NOTIFY)
+        if characteristic is None:
+            return False
+
+        def _on_notify(_handle: int, data: bytearray) -> None:
+            task = asyncio.create_task(self._on_message_received(characteristic, data))
+            self._notify_tasks.add(task)
+            task.add_done_callback(self._notify_tasks.discard)
+
+        # The direct call bypasses bleak-esphome's api_error_as_bleak_error, so turn a
+        # proxy timeout or dropped link (aioesphomeapi.APIConnectionError) into a
+        # BleakError, which async_connect reports as MAConnectionException.
+        try:
+            cancels = await api.bluetooth_gatt_start_notify(
+                address, characteristic.handle, _on_notify, _NOTIFY_TIMEOUT
+            )
+        except Exception as ex:
+            raise BleakError(f"Could not subscribe to NOTIFY without a CCCD: {ex}") from ex
+
+        # Stored where bleak-esphome keeps its own, so its stop_notify() and its
+        # disconnect cleanup release this subscription too.
+        notify_cancels[characteristic.handle] = cancels
+        return True
 
     async def _async_abort_connect(self) -> None:
         """Undo a connect that failed after the client was created (e.g. in

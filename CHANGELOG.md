@@ -4,6 +4,17 @@ This is a hardened fork of [cyaneous/hass-mitsubishi_matouch](https://github.com
 focused on running several MA Touch (PAR-CT01MAU) thermostats reliably over ESP32
 Bluetooth proxies, 24/7.
 
+## 0.14.45
+
+- **Connect through ESPHome proxies to controllers without a CCCD.** Older controller
+  software (seen on `CT01MA_01.00`) exposes the NOTIFY characteristic with no
+  descriptors at all, but sends notifications anyway. Phones and BlueZ accept that.
+  bleak-esphome writes the CCCD itself on ESPHome proxies, so it raised
+  "does not have a characteristic client config descriptor", and every connection
+  through a proxy failed right after connecting. In that case the notification is
+  now registered on the proxy directly, without the CCCD write. Controllers that have
+  a CCCD, and connections through the host's adapter, are not affected.
+
 ## 0.14.44
 
 - **Stop leaking D-Bus connections on the host's Bluetooth adapter.** With BlueZ,
