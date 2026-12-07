@@ -68,8 +68,14 @@ _LOGGER = logging.getLogger(__name__)
 # still rejecting a wildly corrupt length.
 _MAX_FRAME_LENGTH = 512
 
-# bleak-esphome's error when a notify characteristic has no CCCD descriptor.
+# The no-CCCD fallback depends on bleak-esphome internals, checked against
+# bleak-esphome 4.1.0 (backend/client.py): the error text start_notify raises when a
+# characteristic has no CCCD, the ESPHomeClient attributes _client, _address_as_int
+# and _notify_cancels, and GATT_NOTIFY_TIMEOUT. Re-check them when bleak-esphome
+# changes; if an attribute is gone the fallback is skipped and the error re-raised.
 _NO_CCCD_ERROR = "does not have a characteristic client config descriptor"
+# Same timeout bleak-esphome uses for this request (GATT_NOTIFY_TIMEOUT).
+_NOTIFY_TIMEOUT = 30.0
 
 
 class _RawRequest:
@@ -433,11 +439,19 @@ class Thermostat:
             self._notify_tasks.add(task)
             task.add_done_callback(self._notify_tasks.discard)
 
+        # The direct call bypasses bleak-esphome's api_error_as_bleak_error, so turn a
+        # proxy timeout or dropped link (aioesphomeapi.APIConnectionError) into a
+        # BleakError, which async_connect reports as MAConnectionException.
+        try:
+            cancels = await api.bluetooth_gatt_start_notify(
+                address, characteristic.handle, _on_notify, _NOTIFY_TIMEOUT
+            )
+        except Exception as ex:
+            raise BleakError(f"Could not subscribe to NOTIFY without a CCCD: {ex}") from ex
+
         # Stored where bleak-esphome keeps its own, so its stop_notify() and its
         # disconnect cleanup release this subscription too.
-        notify_cancels[characteristic.handle] = await api.bluetooth_gatt_start_notify(
-            address, characteristic.handle, _on_notify
-        )
+        notify_cancels[characteristic.handle] = cancels
         return True
 
     async def _async_abort_connect(self) -> None:

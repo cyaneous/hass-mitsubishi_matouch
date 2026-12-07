@@ -49,13 +49,22 @@ class FakeServices:
         return FakeChar()
 
 
+class APIConnectionError(Exception):
+    """Stands in for aioesphomeapi.APIConnectionError (and TimeoutAPIError)."""
+
+
 class FakeApi:
-    def __init__(self):
+    def __init__(self, error: Exception | None = None):
         self.calls = []
+        self.timeouts = []
         self.callback = None
+        self._error = error
 
     async def bluetooth_gatt_start_notify(self, address, handle, callback, timeout=10.0):
         self.calls.append((address, handle))
+        self.timeouts.append(timeout)
+        if self._error is not None:
+            raise self._error
         self.callback = callback
 
         async def stop():
@@ -65,8 +74,8 @@ class FakeApi:
 
 
 class FakeBackend:
-    def __init__(self):
-        self._client = FakeApi()
+    def __init__(self, api_error: Exception | None = None):
+        self._client = FakeApi(api_error)
         self._address_as_int = 0x58528A000001
         self._notify_cancels = {}
 
@@ -76,9 +85,15 @@ class FakeClient:
         self._error = error
         self._backend = backend
         self.services = FakeServices()
+        self.is_connected = True
+        self.disconnect_calls = 0
 
     async def start_notify(self, *_args):
         raise BleakError(self._error)
+
+    async def disconnect(self):
+        self.disconnect_calls += 1
+        self.is_connected = False
 
 
 def _thermostat(client):
@@ -126,3 +141,43 @@ def test_other_bleak_errors_reraise():
         assert backend._client.calls == []
 
     asyncio.run(run())
+
+
+def test_fallback_uses_bleak_esphome_notify_timeout():
+    async def run():
+        backend = FakeBackend()
+        await _thermostat(FakeClient(NO_CCCD, backend))._async_start_notify()
+        assert backend._client.timeouts == [thermostat._NOTIFY_TIMEOUT]
+        assert thermostat._NOTIFY_TIMEOUT == 30.0
+
+    asyncio.run(run())
+
+
+def test_proxy_error_in_fallback_becomes_bleak_error():
+    async def run():
+        backend = FakeBackend(APIConnectionError("Timeout waiting for BluetoothGATTNotifyResponse"))
+        t = _thermostat(FakeClient(NO_CCCD, backend))
+        with pytest.raises(BleakError, match="without a CCCD"):
+            await t._async_start_notify()
+        assert backend._notify_cancels == {}
+
+    asyncio.run(run())
+
+
+def test_proxy_error_in_fallback_fails_connect_as_ma_connection_exception(monkeypatch):
+    backend = FakeBackend(APIConnectionError("Disconnected"))
+    client = FakeClient(NO_CCCD, backend)
+
+    async def fake_establish_connection(*_args, **_kwargs):
+        return client
+
+    monkeypatch.setattr(thermostat, "establish_connection", fake_establish_connection)
+    t = thermostat.Thermostat(
+        pin=1234, address="58:52:8A:00:00:01", ble_device=object(), keepalive_interval=0
+    )
+
+    with pytest.raises(sys.modules["btnocccd.exceptions"].MAConnectionException):
+        asyncio.run(t.async_connect())
+
+    assert client.disconnect_calls == 1
+    assert t._conn is None
