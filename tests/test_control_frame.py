@@ -40,7 +40,7 @@ def _control(**kw):
         flags_a=0, flags_b=0, flags_c=0,
         operation_mode_flags=S._MAOperationModeFlags.NONE,
         cool_setpoint=0, heat_setpoint=0,
-        unknown_setpoint_1=0, unknown_setpoint_2=0, unknown_setpoint_3=0,
+        auto_setpoint=0, unknown_setpoint_2=0, unknown_setpoint_3=0,
         vane_fan_mode=0, louver_vent=0, hold_rl_move_eye=0,
     )
     defaults.update(kw)
@@ -55,6 +55,12 @@ def test_frame_length_and_layout():
     assert len(body) == 20
     assert body[0:2] == bytes([0x05, 0x01])  # CONTROL_REQUEST 0x0105 LE
     assert body[2] == 0x01                     # request_flag
+
+
+def test_auto_setpoint():
+    # The frame a single-setpoint unit accepted live in auto (23.5 C).
+    body = _control(flags_b=0x04, auto_setpoint=23.5)
+    assert body.hex() == "0501" "01" "000400" "00" "0000" "0000" "3502" "0000" "0000" "000000"
 
 
 def test_hold_on():

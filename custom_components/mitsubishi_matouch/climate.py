@@ -19,7 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .btmatouch.const import MA_MIN_TEMP, MA_MAX_TEMP, MAOperationMode
+from .btmatouch.const import MA_MIN_TEMP, MA_MAX_TEMP, MAOperationMode, MAUnitMode
 from .btmatouch.exceptions import MAException
 from .coordinator import MACoordinator
 from .temperature import from_display_setpoint, to_display_room, to_display_setpoint
@@ -287,6 +287,21 @@ class MAClimate(CoordinatorEntity[MACoordinator], ClimateEntity):
         return self._disp_room(status.room_temperature)
 
     @property
+    def _single_setpoint_auto(self) -> bool:
+        """True in auto mode on a unit whose auto has one setpoint. Such a unit ignores
+        cool/heat setpoint writes in auto, so it gets one target instead of a range."""
+        status = self._status
+        if status is None or status.operation_mode is not MAOperationMode.AUTO:
+            return False
+        caps = self._caps
+        if caps is not None and caps.auto_kind:
+            return caps.auto_kind == 1
+        # Caps not loaded: two-setpoint auto reports its own mode value.
+        return status.unit_mode in (
+            MAUnitMode.AUTO, MAUnitMode.AUTO_COOLING, MAUnitMode.AUTO_HEATING
+        )
+
+    @property
     def target_temperature(self) -> float | None:
         status = self._status
         if status is None:
@@ -296,20 +311,22 @@ class MAClimate(CoordinatorEntity[MACoordinator], ClimateEntity):
                 return self._disp_setpoint(status.heat_setpoint)
             case MAOperationMode.COOL | MAOperationMode.DRY:
                 return self._disp_setpoint(status.cool_setpoint)
+            case MAOperationMode.AUTO if self._single_setpoint_auto:
+                return self._disp_setpoint(status.auto_setpoint)
             case _:
                 return None
 
     @property
     def target_temperature_high(self) -> float | None:
         status = self._status
-        if status and status.operation_mode is MAOperationMode.AUTO:
+        if status and status.operation_mode is MAOperationMode.AUTO and not self._single_setpoint_auto:
             return self._disp_setpoint(status.cool_setpoint)
         return None
 
     @property
     def target_temperature_low(self) -> float | None:
         status = self._status
-        if status and status.operation_mode is MAOperationMode.AUTO:
+        if status and status.operation_mode is MAOperationMode.AUTO and not self._single_setpoint_auto:
             return self._disp_setpoint(status.heat_setpoint)
         return None
 
@@ -408,8 +425,15 @@ class MAClimate(CoordinatorEntity[MACoordinator], ClimateEntity):
         if mode is MAOperationMode.FAN:
             return HVACAction.FAN
         if mode is MAOperationMode.AUTO:
-            # Auto doesn't say which way it's driving; infer direction from room vs the two
-            # setpoints (unit_state gives no direction on slim units).
+            # Single-setpoint auto reports its direction in the mode value itself.
+            if status.unit_mode == MAUnitMode.AUTO_HEATING:
+                return HVACAction.HEATING
+            if status.unit_mode == MAUnitMode.AUTO_COOLING:
+                return HVACAction.COOLING
+            if status.unit_mode == MAUnitMode.AUTO:
+                return HVACAction.IDLE
+            # Two-setpoint auto doesn't; infer direction from room vs the two setpoints
+            # (unit_state gives no direction on slim units).
             room, heat, cool = status.room_temperature, status.heat_setpoint, status.cool_setpoint
             if room is not None:
                 if heat is not None and room <= heat:
@@ -460,8 +484,15 @@ class MAClimate(CoordinatorEntity[MACoordinator], ClimateEntity):
                         await self.coordinator.async_set_heat_setpoint(temperature)
                     case MAOperationMode.COOL | MAOperationMode.DRY:
                         await self.coordinator.async_set_cool_setpoint(temperature)
+                    case MAOperationMode.AUTO if self._single_setpoint_auto:
+                        await self.coordinator.async_set_auto_setpoint(temperature)
                     case _:
                         raise ServiceValidationError("Target setpoint is ambiguous in this mode")
+            elif self._single_setpoint_auto:
+                raise ServiceValidationError(
+                    "Auto mode has a single setpoint on this thermostat; set a target "
+                    "temperature instead of a low/high range"
+                )
             if (temperature := kwargs.get(ATTR_TARGET_TEMP_LOW)) is not None:
                 await self.coordinator.async_set_heat_setpoint(self._to_celsius(temperature))
             if (temperature := kwargs.get(ATTR_TARGET_TEMP_HIGH)) is not None:

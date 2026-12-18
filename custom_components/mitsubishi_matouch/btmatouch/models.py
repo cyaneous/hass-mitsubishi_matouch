@@ -12,7 +12,7 @@ from ._structures import (
 )
 from .const import (
     MAOperationMode,
-    _MAOperationModeFlags,
+    MAUnitMode,
     MAFanMode,
     MAVaneMode,
 )
@@ -20,6 +20,27 @@ from .const import (
 __all__ = [
     "Status",
 ]
+
+_UNIT_MODE_TO_OPERATION_MODE = {
+    MAUnitMode.FAN: MAOperationMode.FAN,
+    MAUnitMode.COOLING: MAOperationMode.COOL,
+    MAUnitMode.HEATING: MAOperationMode.HEAT,
+    MAUnitMode.AUTO_COOLING: MAOperationMode.AUTO,
+    MAUnitMode.AUTO_HEATING: MAOperationMode.AUTO,
+    MAUnitMode.DRY: MAOperationMode.DRY,
+    MAUnitMode.BURNING_HEATING: MAOperationMode.HEAT,
+    MAUnitMode.SETBACK: MAOperationMode.AUTO,
+    MAUnitMode.DUAL_AUTO: MAOperationMode.AUTO,
+    MAUnitMode.AUTO: MAOperationMode.AUTO,
+}
+
+
+def _decode_operation_mode(power_unit_mode: int) -> MAOperationMode | None:
+    """Operation mode from the status mode byte, or None for a mode we don't know."""
+
+    if not power_unit_mode & 0x02:
+        return MAOperationMode.OFF
+    return _UNIT_MODE_TO_OPERATION_MODE.get(power_unit_mode >> 3)
 
 
 @dataclass
@@ -58,7 +79,7 @@ class Status(_BaseModel[_MAStatusResponse]):
     fan_mode: MAFanMode
     vane_mode: MAVaneMode
     hold: bool
-    operation_mode: MAOperationMode
+    operation_mode: MAOperationMode | None  # None: the unit reported a mode we don't know
     # Running state + horizontal-vane position, decoded from the status frame's
     # running-state byte (struct.unknown_8). unit_state is the low nibble (heat/cool/
     # defrost/standby/etc. — see const.MA_UNIT_STATE_*); right_left is bits 4-6 (the L/R
@@ -66,6 +87,11 @@ class Status(_BaseModel[_MAStatusResponse]):
     # raises. Defaults keep older construction/replace() call sites working.
     unit_state: int = 0
     right_left: int = 0
+    # Setpoint used by single-setpoint auto (two-setpoint auto uses the cool/heat pair).
+    auto_setpoint: float | None = None
+    # Raw mode value (see const.MAUnitMode): tells single- from two-setpoint auto, and
+    # which way single-setpoint auto is running.
+    unit_mode: int = 0
 
     @classmethod
     def _from_struct(cls, struct: _MAStatusResponse) -> Self:
@@ -86,12 +112,9 @@ class Status(_BaseModel[_MAStatusResponse]):
             # the low bits per the SDK bit packer — verified against sdk/a.java).
             unit_state=struct.unknown_8 & 0x0F,
             right_left=(struct.unknown_8 >> 4) & 0x07,
-            operation_mode=MAOperationMode.AUTO if struct.operation_mode_flags & (_MAOperationModeFlags.FAN|_MAOperationModeFlags.AUTO) == (_MAOperationModeFlags.FAN|_MAOperationModeFlags.AUTO)
-            else MAOperationMode.DRY if struct.operation_mode_flags & (_MAOperationModeFlags.FAN|_MAOperationModeFlags.DRY|_MAOperationModeFlags.HEAT) == (_MAOperationModeFlags.FAN|_MAOperationModeFlags.DRY|_MAOperationModeFlags.HEAT)
-            else MAOperationMode.HEAT if struct.operation_mode_flags & (_MAOperationModeFlags.FAN|_MAOperationModeFlags.HEAT) == (_MAOperationModeFlags.FAN|_MAOperationModeFlags.HEAT)
-            else MAOperationMode.COOL if struct.operation_mode_flags & (_MAOperationModeFlags.FAN|_MAOperationModeFlags.COOL) == (_MAOperationModeFlags.FAN|_MAOperationModeFlags.COOL)
-            else MAOperationMode.FAN if struct.operation_mode_flags & _MAOperationModeFlags.FAN
-            else MAOperationMode.OFF,
+            auto_setpoint=struct.auto_setpoint,
+            unit_mode=struct.power_unit_mode >> 3,
+            operation_mode=_decode_operation_mode(struct.power_unit_mode),
         )
 
     @classmethod

@@ -109,7 +109,9 @@ class _MAStatusResponse(_MAResponse):
     unknown_2: int = csfield(Int8un)
     unknown_3: int = csfield(Int8un)
     unknown_4: int = csfield(Int8un)
-    operation_mode_flags: _MAOperationModeFlags = csfield(TFlagsEnum(Int8un, _MAOperationModeFlags))
+    # SDK mstate_mb (bit 0) + power_mb (bits 1-2) + unitmode_mb (bits 3-7, a MAUnitMode
+    # value). Decoded in models.Status.
+    power_unit_mode: int = csfield(Int8un)
     max_cool_temperature: float = csfield(_MATemperature(Bytes(2)))
     min_cool_temperature: float = csfield(_MATemperature(Bytes(2)))
     max_heat_temperature: float = csfield(_MATemperature(Bytes(2)))
@@ -122,7 +124,7 @@ class _MAStatusResponse(_MAResponse):
     min_unknown3_temperature: float = csfield(_MATemperature(Bytes(2)))
     cool_setpoint: float = csfield(_MATemperature(Bytes(2)))
     heat_setpoint: float = csfield(_MATemperature(Bytes(2)))
-    unknown_setpoint_1: float = csfield(_MATemperature(Bytes(2)))
+    auto_setpoint: float = csfield(_MATemperature(Bytes(2))) # single-setpoint auto
     unknown_setpoint_2: float = csfield(_MATemperature(Bytes(2)))
     unknown_setpoint_3: float = csfield(_MATemperature(Bytes(2)))
     fan_mode: MAFanMode = csfield(TEnum(Int8un, MAFanMode))
@@ -169,7 +171,7 @@ class _MAControlRequest(_MARequest):
     operation_mode_flags: _MAOperationModeFlags = csfield(TFlagsEnum(Int8un, _MAOperationModeFlags))
     cool_setpoint: float = csfield(_MATemperature(Bytes(2)))
     heat_setpoint: float = csfield(_MATemperature(Bytes(2)))
-    unknown_setpoint_1: float = csfield(_MATemperature(Bytes(2)))
+    auto_setpoint: float = csfield(_MATemperature(Bytes(2))) # single-setpoint auto (flags_b 0x04)
     unknown_setpoint_2: float = csfield(_MATemperature(Bytes(2)))
     unknown_setpoint_3: float = csfield(_MATemperature(Bytes(2)))
     vane_fan_mode: int = csfield(Int8un)

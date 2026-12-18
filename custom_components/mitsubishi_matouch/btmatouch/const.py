@@ -10,6 +10,7 @@ __all__ = [
     "DEFAULT_MAX_CONNECT_RETRIES",
     "DEFAULT_COMMAND_TIMEOUT",
     "MAOperationMode",
+    "MAUnitMode",
     "MAFanMode",
     "MAVaneMode",
     "MAVentMode",
@@ -159,8 +160,29 @@ class _MAResult(EnumBase):
     BAD_PIN = 0x0a   # the real INVALID_PASSWORD (was named UNKNOWN_3_BAD_PIN)
 
 
+class MAUnitMode(IntEnum):
+    """Mode reported in the status frame (SDK unitmode_mb) — wire values.
+
+    This is a 5-bit NUMBER in bits 3-7 of the status mode byte, not a set of flags:
+    AUTO_HEATING (4) and AUTO (19) share bits with DRY and HEAT without meaning either.
+    Single-setpoint auto is reported as AUTO, or as AUTO_COOLING / AUTO_HEATING once the
+    unit has picked a direction. Two-setpoint auto is reported as DUAL_AUTO.
+    """
+
+    FAN = 0
+    COOLING = 1
+    HEATING = 2
+    AUTO_COOLING = 3
+    AUTO_HEATING = 4
+    DRY = 6
+    BURNING_HEATING = 7
+    SETBACK = 14
+    DUAL_AUTO = 15
+    AUTO = 19
+
+
 class _MAOperationModeFlags(FlagsEnumBase):
-    """Operation mode flags."""
+    """Operation mode byte of a control request."""
 
     NONE = 0x00
     POWER = 1 << 0

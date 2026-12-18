@@ -15,7 +15,7 @@ on two ESP32 proxies.
 Features:
 
 - 🌡️ **Climate control** — HVAC mode (off / auto / heat / cool / dry / fan-only),
-  heat and cool setpoints (including the auto-mode range), fan speed
+  heat, cool and auto setpoints (one, or a range), fan speed
   (auto / low / medium / high / quiet) and vane swing.
 - 🔗 **Persistent BLE connections** — a keepalive holds the link open, so each poll
   is one status read instead of a reconnect and login.
@@ -186,9 +186,9 @@ Each thermostat is one Home Assistant device.
 
 ### Climate
 
-A `climate` entity with HVAC mode, current temperature, target setpoint (or the
-heat/cool range in auto mode), fan speed and swing. Temperatures use your Home
-Assistant unit system (see [Fahrenheit](#fahrenheit)).
+A `climate` entity with HVAC mode, current temperature, target setpoint, fan speed and
+swing. In auto mode it shows one target or a heat/cool range, whichever the controller
+uses. Temperatures use your Home Assistant unit system (see [Fahrenheit](#fahrenheit)).
 
 ### Diagnostic sensors
 

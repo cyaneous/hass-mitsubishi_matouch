@@ -729,6 +729,28 @@ class Thermostat:
             heat_setpoint=temperature
         )
 
+    async def async_set_auto_setpoint(self, temperature: float) -> None:
+        """Set the setpoint of single-setpoint auto mode.
+
+        Units with two-setpoint auto use the cool and heat setpoints instead.
+        Temperatures are in degrees Celsius and specified in 0.5 degree increments.
+
+        Args:
+            temperature (float): The new target temperature in degrees Celsius.
+
+        Raises:
+            MAStateException: If the thermostat is not connected.
+            MAAlreadyAwaitingResponseException: If a status command is already pending.
+            MARequestException: If an error occurs during the command.
+            MATimeoutException: If the command times out.
+            MAResponseException: If the temperature is invalid.
+        """
+
+        await self._async_write_control_request(
+            flags_b=0x04,
+            auto_setpoint=temperature
+        )
+
     async def async_set_operation_mode(self, operation_mode: MAOperationMode) -> None:
         """Set the operation mode.
 
@@ -1043,6 +1065,7 @@ class Thermostat:
         operation_mode_flags: _MAOperationModeFlags = _MAOperationModeFlags.NONE,
         cool_setpoint: float = 0,
         heat_setpoint: float = 0,
+        auto_setpoint: float = 0,
         fan_mode: MAFanMode = MAFanMode.NONE,
         vane_mode: MAVaneMode = MAVaneMode.NONE,
         louver: int = 0,
@@ -1060,7 +1083,7 @@ class Thermostat:
             operation_mode_flags=operation_mode_flags,
             cool_setpoint=cool_setpoint,
             heat_setpoint=heat_setpoint,
-            unknown_setpoint_1=0,
+            auto_setpoint=auto_setpoint,
             unknown_setpoint_2=0,
             unknown_setpoint_3=0,
             vane_fan_mode=(vane_mode.value << 4) + (fan_mode.value >> 4),
