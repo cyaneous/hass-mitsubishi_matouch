@@ -4,6 +4,20 @@ This is a hardened fork of [cyaneous/hass-mitsubishi_matouch](https://github.com
 focused on running several MA Touch (PAR-CT01MAU) thermostats reliably over ESP32
 Bluetooth proxies, 24/7.
 
+## 0.14.46
+
+- **Report auto mode correctly on single-setpoint controllers.** The status frame
+  carries the mode as a number, but it was read as a set of flags. Auto on a
+  controller with one auto setpoint is reported as "auto", "auto, heating" or "auto,
+  cooling", and those showed as **heat** or **fan only**. All of them now show as
+  **auto**, and the current action follows the direction the controller reports. A
+  mode the integration doesn't know now shows as unknown instead of fan only.
+- **One target temperature in auto on single-setpoint controllers.** They ignore the
+  heat and cool setpoints in auto, so they now show and set their single auto
+  setpoint. Sending a low/high range to one in auto is an error; before, Home
+  Assistant reported success and nothing changed. Controllers with two auto setpoints
+  keep the range.
+
 ## 0.14.45
 
 - **Connect through ESPHome proxies to controllers without a CCCD.** Older controller

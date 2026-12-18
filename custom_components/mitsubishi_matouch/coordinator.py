@@ -140,6 +140,7 @@ class MACoordinator(DataUpdateCoordinator):
         )
         self._target_heat_setpoint: float | None = None
         self._target_cool_setpoint: float | None = None
+        self._target_auto_setpoint: float | None = None
         self._target_operation_mode: MAOperationMode | None = None
         self._target_fan_mode: MAFanMode | None = None
         self._target_vane_mode: MAVaneMode | None = None
@@ -570,6 +571,14 @@ class MACoordinator(DataUpdateCoordinator):
                 self._target_cool_setpoint = None
                 raise
 
+        if (auto_setpoint := self._target_auto_setpoint) is not None:
+            try:
+                await self._thermostat.async_set_auto_setpoint(auto_setpoint)
+                self._target_auto_setpoint = None
+            except MAControlRequestFailedException:
+                self._target_auto_setpoint = None
+                raise
+
         if (operation_mode := self._target_operation_mode) is not None:
             try:
                 await self._thermostat.async_set_operation_mode(operation_mode)
@@ -778,6 +787,8 @@ class MACoordinator(DataUpdateCoordinator):
             changes["heat_setpoint"] = self._target_heat_setpoint
         if self._target_cool_setpoint is not None:
             changes["cool_setpoint"] = self._target_cool_setpoint
+        if self._target_auto_setpoint is not None:
+            changes["auto_setpoint"] = self._target_auto_setpoint
         if self._target_operation_mode is not None:
             changes["operation_mode"] = self._target_operation_mode
         if self._target_fan_mode is not None:
@@ -800,6 +811,7 @@ class MACoordinator(DataUpdateCoordinator):
 
         self._target_heat_setpoint = None
         self._target_cool_setpoint = None
+        self._target_auto_setpoint = None
         self._target_operation_mode = None
         self._target_fan_mode = None
         self._target_vane_mode = None
@@ -854,6 +866,12 @@ class MACoordinator(DataUpdateCoordinator):
 
         self._target_cool_setpoint = temperature
         await self._async_apply_command(cool_setpoint=temperature)
+
+    async def async_set_auto_setpoint(self, temperature: float) -> None:
+        """Sets the setpoint of single-setpoint auto mode."""
+
+        self._target_auto_setpoint = temperature
+        await self._async_apply_command(auto_setpoint=temperature)
 
     async def async_set_operation_mode(self, operation_mode: MAOperationMode) -> None:
         """Sets the operation mode."""
